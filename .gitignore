@@ -1,0 +1,33 @@
+# Modele de .gitignore pour un projet (copier en .gitignore a la racine du projet)
+# Secrets
+secrets/
+.env
+*.env
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+# Node / sites web
+node_modules/
+dist/
+.next/
+# Medias lourds (gardes sur le disque, pas dans Git)
+*.mp4
+*.mov
+*.MOV
+*.MP4
+*.webm
+*.mkv
+*.wav
+*.mp3
+*.m4a
+*.zip
+*.rar
+# Journaux et fichiers temporaires
+*.log
+*-journal.txt
+*.tmp
+
+config.json
+donnees/
