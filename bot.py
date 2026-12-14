@@ -37,8 +37,16 @@ ia = genai.Client(http_options=types.HttpOptions(timeout=12000))
 conversations = {}
 
 
+def masquer(texte):
+    texte = str(texte)
+    if JETON:
+        cache = "***" + JETON[-4:]
+        texte = texte.replace(JETON, cache).replace(JETON.replace(":", "%3A"), cache)
+    return texte
+
+
 def journal(texte):
-    ligne = f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} {texte}"
+    ligne = f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} {masquer(texte)}"
     print(ligne)
     with JOURNAL.open("a", encoding="utf-8") as f:
         f.write(ligne + "\n")
