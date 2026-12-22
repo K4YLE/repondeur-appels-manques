@@ -39,13 +39,34 @@ Garde-fous contre l'abus (chaque message coûte un appel à Gemini) : 6 messages
 
 Un vrai usage collecte des données de clients (nom, adresse, photos). En France, cela relève du RGPD : information des clients, durée de conservation, hébergement des données. Les journaux sont écrits dans `donnees/`, dossier exclu de Git. Ne publiez jamais ces journaux.
 
+### Durée de conservation et purge automatique
+
+Le bot efface tout seul les données trop anciennes, **au démarrage puis une fois par jour** (toutes les 24 heures tant qu'il tourne) :
+
+- les entrées du journal `donnees/bot-journal.txt` plus anciennes que la durée choisie (un résumé écrit sur plusieurs lignes part en entier) ;
+- les autres fichiers du dossier `donnees/` non modifiés depuis cette durée, **sauf** `artisan.json` (qui dit seulement à quel compte envoyer les résumés) ;
+- les conversations gardées en mémoire, sans message depuis cette durée.
+
+Réglage dans `config.json` : `"conservation_jours": 30` (30 jours par défaut, aussi si la valeur est absente ou invalide). Chaque purge écrit une ligne dans le journal, par exemple `Purge RGPD (conservation 30 jours) : 12 entrée(s) de journal, 0 fichier(s) et 1 conversation(s) supprimés.` Si le journal est ouvert dans un autre programme, la purge réessaie une heure plus tard, sans arrêter le bot.
+
+La purge ne touche que les fichiers du serveur. Les messages restent aussi dans Telegram (chez le client et chez l'artisan) : l'artisan peut activer la suppression automatique des messages dans les réglages du chat Telegram.
+
+## Tests
+
+Les tests tournent hors ligne : Telegram et Gemini sont simulés et tout accès réseau est bloqué.
+
+```
+pip install pytest
+python -m pytest tests
+```
+
 ## Pistes pour contribuer
 
 - canal SMS ou WhatsApp en plus de Telegram ;
-- tests automatiques des conversations ;
+- tests automatiques des conversations (la purge des données est déjà testée) ;
 - traduction des consignes et de l'interface ;
 - configuration par métier (électricien, chauffagiste, couvreur) ;
-- meilleur suivi des conversations (stockage chiffré, suppression automatique).
+- meilleur suivi des conversations (stockage chiffré).
 
 Les issues et les pull requests sont les bienvenues.
 

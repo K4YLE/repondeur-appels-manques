@@ -17,6 +17,8 @@ import requests
 from google import genai
 from google.genai import types
 
+import purge
+
 ICI = pathlib.Path(__file__).parent
 DONNEES = ICI / "donnees"
 DONNEES.mkdir(exist_ok=True)
@@ -49,6 +51,7 @@ MAX_DUREE_VOCAL = 180  # secondes
 
 conversations = {}
 derniers_messages = collections.defaultdict(collections.deque)
+prochaine_purge = 0.0  # 0 = purge au premier passage (démarrage), puis une fois par jour
 
 
 def masquer(texte):
@@ -64,6 +67,32 @@ def journal(texte):
     print(ligne)
     with JOURNAL.open("a", encoding="utf-8") as f:
         f.write(ligne + "\n")
+
+
+def purge_si_besoin(maintenant=None):
+    """Purge RGPD au démarrage puis une fois par jour (durée : conservation_jours dans config.json,
+    30 jours par défaut) : entrées du journal, autres fichiers de donnees/ (sauf artisan.json),
+    conversations gardées en mémoire. Renvoie True si une purge a eu lieu."""
+    global prochaine_purge
+    maintenant = maintenant if maintenant is not None else time.time()
+    if maintenant < prochaine_purge:
+        return False
+    jours = purge.duree_conservation(CONFIG, journal)
+    try:
+        entrees = purge.purger_journal(JOURNAL, jours, datetime.datetime.fromtimestamp(maintenant))
+        fichiers = purge.purger_dossier(DONNEES, jours, garder={JOURNAL.name, FICHIER_ARTISAN.name},
+                                        maintenant=datetime.datetime.fromtimestamp(maintenant))
+        oubliees = purge.purger_conversations(conversations, jours, maintenant)
+        for chat_id in [k for k, f in derniers_messages.items() if not f or f[-1] < maintenant - 3600]:
+            del derniers_messages[chat_id]  # compteurs anti-abus : inutiles au-delà d'une heure
+    except Exception as e:
+        prochaine_purge = maintenant + 3600
+        journal(f"ERREUR purge des données : {e} (nouvel essai dans 1 heure)")
+        return False
+    prochaine_purge = maintenant + purge.UN_JOUR
+    journal(f"Purge RGPD (conservation {jours} jours) : {entrees} entrée(s) de journal, "
+            f"{len(fichiers)} fichier(s) et {oubliees} conversation(s) supprimés.")
+    return True
 
 
 def consigne():
@@ -171,7 +200,7 @@ def transcrire(audio):
 
 def demarrer(chat_id):
     c = CONFIG
-    conversations[chat_id] = {"historique": [], "photos": [], "termine": False}
+    conversations[chat_id] = {"historique": [], "photos": [], "termine": False, "maj": time.time()}
     accueil = (f"Bonjour, ici {c['entreprise']}. {c['prenom_artisan']} n'a pas pu répondre à votre appel, "
                f"il est en intervention. Je prends votre demande par écrit pour qu'il vous rappelle "
                f"en sachant déjà tout. Pouvez-vous me donner votre nom ?")
@@ -189,6 +218,7 @@ def artisan():
 
 def complement(chat_id, texte, photo=None):
     conv = conversations[chat_id]
+    conv["maj"] = time.time()
     dest = artisan()
     if dest and dest != chat_id:
         envoyer(dest, f"Complément de {conv.get('nom') or 'votre client'} : {texte}")
@@ -206,6 +236,7 @@ def traiter_texte(chat_id, texte):
     if conv["termine"]:
         complement(chat_id, texte)
         return
+    conv["maj"] = time.time()
     nb_client = sum(1 for m in conv["historique"] if m["role"] == "user")
     if nb_client >= MAX_MESSAGES_PAR_CONVERSATION:
         envoyer(chat_id, f"Merci, j'ai bien noté vos messages. {CONFIG['prenom_artisan']} vous rappellera directement.")
@@ -335,9 +366,11 @@ def traiter(message):
 
 def boucle():
     journal("Bot démarré")
+    purge_si_besoin()
     decalage = 0
     while True:
         try:
+            purge_si_besoin()
             r = requests.get(f"{API}/getUpdates", params={"timeout": 30, "offset": decalage}, timeout=40).json()
             for maj in r.get("result", []):
                 decalage = maj["update_id"] + 1
