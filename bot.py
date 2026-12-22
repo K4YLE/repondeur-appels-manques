@@ -7,10 +7,12 @@ Lancement : python bot.py   (arrêt : Ctrl+C)
 
 import os
 import sys
+import hmac
 import json
 import time
 import datetime
 import pathlib
+import collections
 import requests
 from google import genai
 from google.genai import types
@@ -34,7 +36,19 @@ FICHIERS = f"https://api.telegram.org/file/bot{JETON}"
 
 ia = genai.Client(http_options=types.HttpOptions(timeout=12000))
 
+# Code secret à donner avec /artisan <code> pour devenir le destinataire des résumés.
+# Sans ce code, n'importe qui ayant trouvé le bot pourrait se déclarer artisan et recevoir
+# les noms, adresses et photos de tous les clients.
+CODE_ARTISAN = os.environ.get("ARTISAN_CODE", "").strip()
+
+# Garde-fous contre l'abus (chaque message coûte un appel à l'API Gemini).
+MAX_MESSAGES_PAR_MINUTE = int(CONFIG.get("max_messages_par_minute", 6))
+MAX_MESSAGES_PAR_CONVERSATION = int(CONFIG.get("max_messages_par_conversation", 40))
+MAX_TAILLE_VOCAL = 5 * 1024 * 1024  # octets
+MAX_DUREE_VOCAL = 180  # secondes
+
 conversations = {}
+derniers_messages = collections.defaultdict(collections.deque)
 
 
 def masquer(texte):
@@ -94,8 +108,12 @@ Réponds UNIQUEMENT en JSON :
 
 
 def telegram(methode, **params):
-    r = requests.post(f"{API}/{methode}", json=params, timeout=40)
-    data = r.json()
+    try:
+        r = requests.post(f"{API}/{methode}", json=params, timeout=40)
+        data = r.json()
+    except (requests.RequestException, ValueError) as e:
+        journal(f"ERREUR Telegram {methode} : {e}")
+        return {"ok": False}
     if not data.get("ok"):
         journal(f"ERREUR Telegram {methode} : {data}")
     return data
@@ -107,8 +125,16 @@ def envoyer(chat_id, texte):
 
 def telecharger(file_id):
     info = telegram("getFile", file_id=file_id)
+    if not info.get("ok"):
+        raise RuntimeError("fichier introuvable chez Telegram")
+    if info["result"].get("file_size", 0) > MAX_TAILLE_VOCAL:
+        raise RuntimeError("fichier trop gros")
     chemin = info["result"]["file_path"]
-    return requests.get(f"{FICHIERS}/{chemin}", timeout=60).content
+    r = requests.get(f"{FICHIERS}/{chemin}", timeout=60)
+    r.raise_for_status()
+    if len(r.content) > MAX_TAILLE_VOCAL:
+        raise RuntimeError("fichier trop gros")
+    return r.content
 
 
 def appeler_ia(contenus, json_attendu=True):
@@ -180,6 +206,11 @@ def traiter_texte(chat_id, texte):
     if conv["termine"]:
         complement(chat_id, texte)
         return
+    nb_client = sum(1 for m in conv["historique"] if m["role"] == "user")
+    if nb_client >= MAX_MESSAGES_PAR_CONVERSATION:
+        envoyer(chat_id, f"Merci, j'ai bien noté vos messages. {CONFIG['prenom_artisan']} vous rappellera directement.")
+        journal(f"[{chat_id}] limite de {MAX_MESSAGES_PAR_CONVERSATION} messages atteinte, IA non appelée")
+        return
     conv["historique"].append({"role": "user", "parts": [{"text": texte}]})
     try:
         brut = appeler_ia(conv["historique"])
@@ -230,13 +261,42 @@ def envoyer_resume(chat_id, resume, photos):
             telegram("sendPhoto", chat_id=dest, photo=photo)
 
 
+def code_artisan_valide(texte):
+    morceaux = texte.split(maxsplit=1)
+    donne = morceaux[1].strip() if len(morceaux) > 1 else ""
+    return bool(CODE_ARTISAN) and hmac.compare_digest(donne.encode("utf-8"), CODE_ARTISAN.encode("utf-8"))
+
+
+def trop_de_messages(chat_id, maintenant=None):
+    """Vrai si ce chat a envoyé plus de MAX_MESSAGES_PAR_MINUTE messages dans la dernière minute."""
+    maintenant = maintenant if maintenant is not None else time.time()
+    file_attente = derniers_messages[chat_id]
+    while file_attente and file_attente[0] < maintenant - 60:
+        file_attente.popleft()
+    file_attente.append(maintenant)
+    return len(file_attente) > MAX_MESSAGES_PAR_MINUTE
+
+
 def traiter(message):
     chat_id = message["chat"]["id"]
     texte = message.get("text", "")
     if texte.startswith("/artisan"):
+        if not CODE_ARTISAN:
+            envoyer(chat_id, "Commande désactivée : la variable ARTISAN_CODE n'est pas définie sur le serveur.")
+            journal(f"[{chat_id}] /artisan refusé (ARTISAN_CODE absent)")
+            return
+        if not code_artisan_valide(texte):
+            envoyer(chat_id, "Code incorrect.")
+            journal(f"[{chat_id}] /artisan refusé (code incorrect)")
+            return
         FICHIER_ARTISAN.write_text(json.dumps({"chat_id": chat_id}), encoding="utf-8")
         envoyer(chat_id, "Ce compte recevra désormais les résumés des demandes.")
         journal(f"Artisan enregistré : {chat_id}")
+        return
+    if trop_de_messages(chat_id):
+        if len(derniers_messages[chat_id]) == MAX_MESSAGES_PAR_MINUTE + 1:
+            envoyer(chat_id, "Vous envoyez beaucoup de messages d'un coup : patientez une minute, s'il vous plaît.")
+        journal(f"[{chat_id}] message ignoré (trop de messages en une minute)")
         return
     if texte.startswith("/start") or texte.startswith("/nouveau"):
         demarrer(chat_id)
@@ -255,7 +315,12 @@ def traiter(message):
         traiter_texte(chat_id, f"[Le client a envoyé une photo] {legende}".strip())
         return
     if "voice" in message or "audio" in message:
-        fichier = (message.get("voice") or message.get("audio"))["file_id"]
+        media = message.get("voice") or message.get("audio")
+        fichier = media["file_id"]
+        if media.get("duration", 0) > MAX_DUREE_VOCAL or media.get("file_size", 0) > MAX_TAILLE_VOCAL:
+            envoyer(chat_id, "Votre message vocal est un peu long pour moi. Pouvez-vous l'écrire, ou le raccourcir ?")
+            journal(f"[{chat_id}] vocal refusé (trop long ou trop gros)")
+            return
         try:
             transcription = transcrire(telecharger(fichier))
         except Exception as e:
@@ -281,8 +346,11 @@ def boucle():
                         traiter(maj["message"])
                     except Exception as e:
                         journal(f"ERREUR traitement : {e}")
-        except requests.RequestException as e:
+        except (requests.RequestException, ValueError) as e:
             journal(f"Réseau : {e}")
+            time.sleep(5)
+        except Exception as e:  # ne jamais laisser le bot mourir sur une réponse inattendue
+            journal(f"ERREUR boucle : {e!r}")
             time.sleep(5)
 
 

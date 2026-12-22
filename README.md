@@ -26,11 +26,14 @@ pip install -r requirements.txt
 
 1. Créez un bot Telegram avec @BotFather et copiez son jeton.
 2. Créez une clé d'API Gemini (Google AI Studio).
-3. Définissez deux variables d'environnement. **Ne mettez jamais ces clés dans le code ni dans Git.**
+3. Définissez trois variables d'environnement. **Ne mettez jamais ces clés dans le code ni dans Git.**
    - `TELEGRAM_BOT_TOKEN` : le jeton du bot
    - `GEMINI_API_KEY` : la clé Gemini
+   - `ARTISAN_CODE` : un code secret de votre choix (long et difficile à deviner). Il protège la commande `/artisan` : sans lui, n'importe qui trouvant le bot pourrait se déclarer artisan et recevoir les demandes des clients.
 4. Copiez `config.example.json` en `config.json` et adaptez l'entreprise, le métier, le prénom de l'artisan et la zone.
-5. Lancez `python bot.py`, puis écrivez `/artisan` au bot depuis le compte qui doit recevoir les résumés, et `/start` depuis un autre compte pour simuler un client.
+5. Lancez `python bot.py`, puis écrivez `/artisan VOTRE_CODE` au bot depuis le compte qui doit recevoir les résumés, et `/start` depuis un autre compte pour simuler un client.
+
+Garde-fous contre l'abus (chaque message coûte un appel à Gemini) : 6 messages par minute et 40 messages par conversation au maximum (réglables dans `config.json` avec `max_messages_par_minute` et `max_messages_par_conversation`), messages vocaux limités à 3 minutes et 5 Mo.
 
 ## Données personnelles
 
