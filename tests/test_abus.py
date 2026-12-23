@@ -47,3 +47,16 @@ def test_artisan_essais_limites(charger_bot, monkeypatch):
     assert bot.artisan() == 5
     bot.traiter(msg(66, "/artisan 0042", date=t + 3800))    # une heure plus tard, nouvel essai permis
     assert bot.artisan() == 66
+
+
+# ---------------------------------------------------------------- secrets dans le journal
+
+def test_aucun_secret_dans_le_journal(charger_bot, monkeypatch):
+    monkeypatch.setenv("ARTISAN_CODE", CODE)
+    bot, gemini, _ = charger_bot()
+    bot.traiter(msg(5, f"artisan {CODE}"))                  # la barre oblique oubliée : le message part en conversation
+    bot.journal("échec https://api.telegram.org/bot123456:FAUX-JETON-DE-TEST-0000000000000000/getMe?key=fausse-cle-de-test")
+    contenu = bot.JOURNAL.read_text(encoding="utf-8")
+    assert "client : 'artisan ***'" in contenu
+    for secret in (CODE, "FAUX-JETON", "fausse-cle-de-test"):
+        assert secret not in contenu, secret

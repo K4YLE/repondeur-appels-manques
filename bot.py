@@ -61,6 +61,9 @@ def masquer(texte):
     if JETON:
         cache = "***" + JETON[-4:]
         texte = texte.replace(JETON, cache).replace(JETON.replace(":", "%3A"), cache)
+    for secret in (CODE_ARTISAN, os.environ.get("GEMINI_API_KEY"), os.environ.get("GOOGLE_API_KEY")):
+        if secret and secret.strip():
+            texte = texte.replace(secret.strip(), "***")
     return texte
 
 
