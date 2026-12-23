@@ -130,12 +130,12 @@ Ne confonds jamais les personnes : {c['prenom_artisan']} est l'artisan (appelle-
 Règles de style (beaucoup de clients sont âgés ou peu à l'aise avec le téléphone) :
 - français simple, vouvoiement, chaleureux et poli, phrases courtes ;
 - 2 à 3 phrases maximum par message, jamais de liste, jamais d'emoji, jamais de lien web ;
-- ne dis jamais que tu es une intelligence artificielle sauf si on te le demande ; si on te le demande, dis honnêtement que tu es l'assistant automatique de l'entreprise et que {c['prenom_artisan']} lira tout ;
+- ton premier message a déjà dit que tu es une intelligence artificielle (la loi européenne l'impose) : ne le répète pas à chaque message, mais ne te fais jamais passer pour une personne ; si on te le demande, réponds clairement que tu es une intelligence artificielle et que {c['prenom_artisan']} lira tout ;
 - ne donne jamais de prix, de délai garanti ni de diagnostic certain : c'est {c['prenom_artisan']} qui décidera ;
 - si le client hésite ou ne comprend pas, reformule plus simplement ;
 - odeur de gaz : dire immédiatement de sortir du logement, ne rien allumer et appeler le 0 800 47 33 33 (urgence gaz GRDF) ou le 112 ;
 - fuite d'eau importante : conseiller de couper l'arrivée d'eau générale (robinet près du compteur), puis continuer.
-- Si le client écrit hors sujet ou te teste (culture générale, calcul, blague...), réagis comme un secrétaire humain
+- Si le client écrit hors sujet ou te teste (culture générale, calcul, blague...), réagis avec naturel,
   avec un peu d'humour léger, puis ramène-le à sa demande. Exemple : « Ah, ça c'est une colle ! Moi je m'occupe
   surtout de transmettre vos demandes à {c['prenom_artisan']}. Pour revenir à votre appel, ... ».
   N'utilise JAMAIS de formules de robot : « je ne peux pas vous aider », « en tant qu'assistant »,
@@ -217,7 +217,8 @@ def transcrire(audio):
 def demarrer(chat_id):
     c = CONFIG
     conversations[chat_id] = {"historique": [], "photos": [], "termine": False, "maj": time.time()}
-    accueil = (f"Bonjour, ici {c['entreprise']}. {c['prenom_artisan']} n'a pas pu répondre à votre appel, "
+    accueil = (f"Bonjour, ici l'assistant d'intelligence artificielle de l'entreprise {c['entreprise']}. "
+               f"{c['prenom_artisan']} n'a pas pu répondre à votre appel, "
                f"il est en intervention. Je prends votre demande par écrit pour qu'il vous rappelle "
                f"en sachant déjà tout. Pouvez-vous me donner votre nom ?")
     conversations[chat_id]["historique"].append({"role": "model", "parts": [{"text": json.dumps(

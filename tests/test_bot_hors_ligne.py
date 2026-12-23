@@ -107,3 +107,13 @@ def test_reseau_vraiment_bloque():
 def test_config_exemple_conservation_30_jours():
     from conftest import RACINE
     assert json.loads((RACINE / "config.example.json").read_text(encoding="utf-8"))["conservation_jours"] == 30
+
+
+def test_premier_message_annonce_l_intelligence_artificielle(charger_bot):
+    """Règlement européen sur l'IA, article 50 : le client le sait dès le premier message, même sans /start."""
+    bot, _, telegram = charger_bot(mises_a_jour=[[message(42, "Bonjour", 1)]])
+    with pytest.raises(Arret):
+        bot.boucle()
+    textes = [p["text"] for m, p in telegram.envoyes if m == "sendMessage"]
+    assert "intelligence artificielle" in textes[0]
+    assert "ne dis jamais que tu es une intelligence artificielle" not in open(bot.__file__, encoding="utf-8").read()
