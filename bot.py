@@ -47,12 +47,14 @@ MAX_CODES_FAUX = 5  # par compte et par heure : au-delà, /artisan est ignoré (
 # Garde-fous contre l'abus (chaque message coûte un appel à l'API Gemini).
 MAX_MESSAGES_PAR_MINUTE = int(CONFIG.get("max_messages_par_minute", 6))
 MAX_MESSAGES_PAR_CONVERSATION = int(CONFIG.get("max_messages_par_conversation", 40))
+MAX_PHOTOS_EN_RAFALE = 20  # par conversation : photos gardées même quand la limite par minute est atteinte
 MAX_TAILLE_VOCAL = 5 * 1024 * 1024  # octets
 MAX_DUREE_VOCAL = 180  # secondes
 
 conversations = {}
 derniers_messages = collections.defaultdict(collections.deque)
 codes_faux = collections.defaultdict(collections.deque)
+clients_prevenus = {}  # chat -> heure du dernier « vous écrivez trop vite »
 prochaine_purge = 0.0  # 0 = purge au premier passage (démarrage), puis une fois par jour
 
 
@@ -86,6 +88,8 @@ def purge_si_besoin(maintenant=None):
     try:
         entrees = purge.purger_journal(JOURNAL, jours, datetime.datetime.fromtimestamp(maintenant))
         oubliees = purge.purger_conversations(conversations, jours, maintenant)
+        for chat_id in [k for k, heure in clients_prevenus.items() if heure < maintenant - 3600]:
+            del clients_prevenus[chat_id]
         for compteur in (derniers_messages, codes_faux):    # anti-abus : inutiles au-delà d'une heure
             for chat_id in [k for k, f in compteur.items() if not f or f[-1] < maintenant - 3600]:
                 del compteur[chat_id]
@@ -306,13 +310,34 @@ def code_artisan_valide(texte):
 
 
 def trop_de_messages(chat_id, maintenant=None):
-    """Vrai si ce chat a envoyé plus de MAX_MESSAGES_PAR_MINUTE messages dans la dernière minute."""
+    """Vrai si ce chat a déjà MAX_MESSAGES_PAR_MINUTE messages acceptés dans la dernière minute.
+    Les messages refusés ne comptent pas : sinon un client qui écrit vite resterait bloqué sans fin."""
     maintenant = maintenant if maintenant is not None else time.time()
     file_attente = derniers_messages[chat_id]
-    while file_attente and file_attente[0] < maintenant - 60:
+    while file_attente and file_attente[0] <= maintenant - 60:
         file_attente.popleft()
+    if len(file_attente) >= MAX_MESSAGES_PAR_MINUTE:
+        return True
     file_attente.append(maintenant)
-    return len(file_attente) > MAX_MESSAGES_PAR_MINUTE
+    return False
+
+
+def refuser_rafale(chat_id, message, maintenant):
+    """Trop de messages en une minute : pas d'appel à l'IA, mais rien n'est perdu en silence. Les photos
+    (un album arrive en un message par photo) sont gardées ; pour un texte, le client est prévenu."""
+    conv = conversations.get(chat_id)
+    if "photo" in message and conv and len(conv["photos"]) < MAX_PHOTOS_EN_RAFALE:
+        photo = message["photo"][-1]["file_id"]
+        conv["photos"].append(photo)
+        if conv["termine"]:
+            complement(chat_id, message.get("caption") or "(photo)", photo)
+        journal(f"[{chat_id}] photo gardée sans appel à l'IA (trop de messages en une minute)")
+        return
+    if maintenant - clients_prevenus.get(chat_id, 0) >= 60:
+        clients_prevenus[chat_id] = maintenant
+        envoyer(chat_id, "Vous écrivez plus vite que je ne peux lire : votre dernier message n'est pas passé. "
+                         "Renvoyez-le dans une minute, s'il vous plaît.")
+    journal(f"[{chat_id}] message ignoré (trop de messages en une minute)")
 
 
 def traiter(message):
@@ -338,10 +363,11 @@ def traiter(message):
         envoyer(chat_id, "Ce compte recevra désormais les résumés des demandes.")
         journal(f"Artisan enregistré : {chat_id}")
         return
-    if trop_de_messages(chat_id):
-        if len(derniers_messages[chat_id]) == MAX_MESSAGES_PAR_MINUTE + 1:
-            envoyer(chat_id, "Vous envoyez beaucoup de messages d'un coup : patientez une minute, s'il vous plaît.")
-        journal(f"[{chat_id}] message ignoré (trop de messages en une minute)")
+    # heure d'envoi donnée par Telegram, pas celle du traitement : des messages espacés mais lus d'un coup
+    # (bot relancé, IA lente) ne sont pas une rafale
+    heure = message.get("date") or time.time()
+    if trop_de_messages(chat_id, heure):
+        refuser_rafale(chat_id, message, heure)
         return
     if texte.startswith("/start") or texte.startswith("/nouveau"):
         demarrer(chat_id)

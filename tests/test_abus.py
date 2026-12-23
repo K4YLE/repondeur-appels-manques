@@ -4,6 +4,8 @@ import json
 import time
 
 CODE = "Chaudiere-Bleue-4821"
+CONFIG = {"entreprise": "Test", "metier": "plombier", "prenom_artisan": "Paul", "zone": "Troyes",
+          "modele_ia": ["faux-modele"]}
 
 
 def msg(chat_id, texte=None, date=None, **champs):
@@ -60,3 +62,32 @@ def test_aucun_secret_dans_le_journal(charger_bot, monkeypatch):
     assert "client : 'artisan ***'" in contenu
     for secret in (CODE, "FAUX-JETON", "fausse-cle-de-test"):
         assert secret not in contenu, secret
+
+
+# ---------------------------------------------------------------- limites d'usage : le client normal
+
+def test_client_qui_ecrit_vite_n_est_pas_bloque_pour_de_bon(charger_bot):
+    """Un message toutes les 8 secondes pendant 4 minutes : au plus un message sur quatre peut être refusé."""
+    bot, gemini, telegram = charger_bot({**CONFIG, "max_messages_par_conversation": 1000})
+    t = 1_800_000_000
+    for i in range(30):
+        bot.traiter(msg(42, f"message {i}", date=t + 8 * i))
+    assert len(gemini.appels) >= 22, f"{len(gemini.appels)} messages traités sur 30"
+    refus = [x for x in textes(telegram, 42) if "Renvoyez-le" in x]
+    assert 1 <= len(refus) <= 4                             # prévenu à chaque minute de blocage, pas à chaque message
+
+
+def test_messages_recus_pendant_une_pause_du_bot(charger_bot):
+    """Huit messages écrits en dix minutes et lus d'un coup (bot relancé, IA lente) : aucun n'est refusé."""
+    bot, gemini, _ = charger_bot(CONFIG)
+    for i in range(8):
+        bot.traiter(msg(42, f"message {i}", date=1_800_000_000 + 75 * i))
+    assert len(gemini.appels) == 8
+
+
+def test_album_de_photos_jamais_perdu(charger_bot):
+    bot, _, _ = charger_bot(CONFIG)
+    bot.traiter(msg(42, "/start", date=1_800_000_000))
+    for i in range(10):                                     # un album Telegram = un message par photo, au même instant
+        bot.traiter(msg(42, date=1_800_000_001, photo=[{"file_id": f"photo{i}"}]))
+    assert bot.conversations[42]["photos"] == [f"photo{i}" for i in range(10)]
