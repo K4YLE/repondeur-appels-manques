@@ -33,7 +33,7 @@ pip install -r requirements.txt
 4. Copiez `config.example.json` en `config.json` et adaptez l'entreprise, le métier, le prénom de l'artisan et la zone.
 5. Lancez `python bot.py`, puis écrivez `/artisan VOTRE_CODE` au bot depuis le compte qui doit recevoir les résumés, et `/start` depuis un autre compte pour simuler un client.
 
-Garde-fous contre l'abus (chaque message coûte un appel à Gemini) : 6 messages par minute et 40 messages par conversation au maximum (réglables dans `config.json` avec `max_messages_par_minute` et `max_messages_par_conversation`), messages vocaux limités à 3 minutes et 5 Mo.
+Garde-fous contre l'abus (chaque message coûte un appel à Gemini) : 6 messages par minute, 40 par conversation et 150 par jour et par compte au maximum (réglables dans `config.json` avec `max_messages_par_minute`, `max_messages_par_conversation` et `max_messages_par_jour`), messages vocaux limités à 3 minutes et 5 Mo. Au-delà de la limite par conversation, l'artisan reçoit les messages du client tels quels. `/artisan` accepte 5 codes faux par heure et par compte. Fixez aussi un plafond de dépense dans Google AI Studio : ces limites sont par compte Telegram, pas globales.
 
 ## Données personnelles
 

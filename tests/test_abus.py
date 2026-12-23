@@ -105,3 +105,18 @@ def test_limite_de_conversation_l_artisan_est_prevenu(charger_bot):
     for morceau in ("Mme Durand", "fuite sous évier", "12 rue des Lilas à Troyes", "vous êtes là ?", "demain matin"):
         assert morceau in recu, f"l'artisan n'a pas reçu : {morceau}"
     assert "Paul vous rappellera" in "\n".join(textes(telegram, 42))
+
+
+def test_nouveau_ne_remet_pas_les_compteurs_a_zero(charger_bot):
+    """/nouveau efface la conversation, donc la limite par conversation : il faut aussi une limite par jour."""
+    bot, gemini, telegram = charger_bot({**CONFIG, "max_messages_par_conversation": 10, "max_messages_par_jour": 25})
+    t = 1_800_000_000
+    for i in range(200):
+        bot.traiter(msg(66, "/nouveau" if i % 5 == 0 else f"message {i}", date=t + 20 * i))
+    assert len(gemini.appels) <= 25, f"{len(gemini.appels)} appels payants"
+    assert sum("pour aujourd'hui" in x for x in textes(telegram, 66)) == 1
+    appels = len(gemini.appels)
+    bot.traiter(msg(66, "/nouveau", date=t + 90_000))       # le lendemain, tout repart
+    bot.traiter(msg(66, "bonjour", date=t + 90_001))
+    bot.traiter(msg(42, "bonjour", date=t + 300))           # et un autre client n'est jamais gêné
+    assert len(gemini.appels) == appels + 2

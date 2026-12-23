@@ -47,6 +47,7 @@ MAX_CODES_FAUX = 5  # par compte et par heure : au-delà, /artisan est ignoré (
 # Garde-fous contre l'abus (chaque message coûte un appel à l'API Gemini).
 MAX_MESSAGES_PAR_MINUTE = int(CONFIG.get("max_messages_par_minute", 6))
 MAX_MESSAGES_PAR_CONVERSATION = int(CONFIG.get("max_messages_par_conversation", 40))
+MAX_MESSAGES_PAR_JOUR = int(CONFIG.get("max_messages_par_jour", 150))  # par compte : /nouveau ne la remet pas à zéro
 MAX_PHOTOS_EN_RAFALE = 20  # par conversation : photos gardées même quand la limite par minute est atteinte
 MAX_TAILLE_VOCAL = 5 * 1024 * 1024  # octets
 MAX_DUREE_VOCAL = 180  # secondes
@@ -54,6 +55,7 @@ MAX_DUREE_VOCAL = 180  # secondes
 conversations = {}
 derniers_messages = collections.defaultdict(collections.deque)
 codes_faux = collections.defaultdict(collections.deque)
+messages_du_jour = {}  # chat -> [jour, nombre de messages pouvant coûter un appel à l'IA]
 clients_prevenus = {}  # chat -> heure du dernier « vous écrivez trop vite »
 prochaine_purge = 0.0  # 0 = purge au premier passage (démarrage), puis une fois par jour
 
@@ -90,6 +92,9 @@ def purge_si_besoin(maintenant=None):
         oubliees = purge.purger_conversations(conversations, jours, maintenant)
         for chat_id in [k for k, heure in clients_prevenus.items() if heure < maintenant - 3600]:
             del clients_prevenus[chat_id]
+        aujourd_hui = datetime.date.fromtimestamp(maintenant).isoformat()
+        for chat_id in [k for k, (jour, _) in messages_du_jour.items() if jour < aujourd_hui]:
+            del messages_du_jour[chat_id]
         for compteur in (derniers_messages, codes_faux):    # anti-abus : inutiles au-delà d'une heure
             for chat_id in [k for k, f in compteur.items() if not f or f[-1] < maintenant - 3600]:
                 del compteur[chat_id]
@@ -339,6 +344,21 @@ def trop_de_messages(chat_id, maintenant=None):
     return False
 
 
+def trop_pour_aujourd_hui(chat_id, maintenant):
+    """Compte un message payant ; vrai au-delà de MAX_MESSAGES_PAR_JOUR (le client est prévenu une fois)."""
+    jour = datetime.date.fromtimestamp(maintenant).isoformat()
+    compte = messages_du_jour.get(chat_id)
+    if compte is None or compte[0] != jour:
+        compte = messages_du_jour[chat_id] = [jour, 0]
+    compte[1] += 1
+    if compte[1] <= MAX_MESSAGES_PAR_JOUR:
+        return False
+    if compte[1] == MAX_MESSAGES_PAR_JOUR + 1:
+        envoyer(chat_id, f"Je ne peux plus lire de messages pour aujourd'hui. En cas d'urgence, rappelez {CONFIG['prenom_artisan']}.")
+    journal(f"[{chat_id}] message ignoré (plus de {MAX_MESSAGES_PAR_JOUR} messages aujourd'hui)")
+    return True
+
+
 def refuser_rafale(chat_id, message, maintenant):
     """Trop de messages en une minute : pas d'appel à l'IA, mais rien n'est perdu en silence. Les photos
     (un album arrive en un message par photo) sont gardées ; pour un texte, le client est prévenu."""
@@ -389,8 +409,12 @@ def traiter(message):
     if texte.startswith("/start") or texte.startswith("/nouveau"):
         demarrer(chat_id)
         return
+    conv = conversations.get(chat_id)
+    vocal = "voice" in message or "audio" in message
+    sans_ia = conv is not None and conv["termine"] and not vocal  # complément simplement transmis à l'artisan
+    if not sans_ia and trop_pour_aujourd_hui(chat_id, heure):
+        return
     if "photo" in message:
-        conv = conversations.get(chat_id)
         if conv is None:
             demarrer(chat_id)
             conv = conversations[chat_id]
@@ -402,7 +426,7 @@ def traiter(message):
         conv["photos"].append(photo)
         traiter_texte(chat_id, f"[Le client a envoyé une photo] {legende}".strip())
         return
-    if "voice" in message or "audio" in message:
+    if vocal:
         media = message.get("voice") or message.get("audio")
         fichier = media["file_id"]
         if media.get("duration", 0) > MAX_DUREE_VOCAL or media.get("file_size", 0) > MAX_TAILLE_VOCAL:
