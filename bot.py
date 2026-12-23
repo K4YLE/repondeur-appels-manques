@@ -42,6 +42,7 @@ ia = genai.Client(http_options=types.HttpOptions(timeout=12000))
 # Sans ce code, n'importe qui ayant trouvé le bot pourrait se déclarer artisan et recevoir
 # les noms, adresses et photos de tous les clients.
 CODE_ARTISAN = os.environ.get("ARTISAN_CODE", "").strip()
+MAX_CODES_FAUX = 5  # par compte et par heure : au-delà, /artisan est ignoré (sinon un robot essaierait tous les codes)
 
 # Garde-fous contre l'abus (chaque message coûte un appel à l'API Gemini).
 MAX_MESSAGES_PAR_MINUTE = int(CONFIG.get("max_messages_par_minute", 6))
@@ -51,6 +52,7 @@ MAX_DUREE_VOCAL = 180  # secondes
 
 conversations = {}
 derniers_messages = collections.defaultdict(collections.deque)
+codes_faux = collections.defaultdict(collections.deque)
 prochaine_purge = 0.0  # 0 = purge au premier passage (démarrage), puis une fois par jour
 
 
@@ -81,8 +83,9 @@ def purge_si_besoin(maintenant=None):
     try:
         entrees = purge.purger_journal(JOURNAL, jours, datetime.datetime.fromtimestamp(maintenant))
         oubliees = purge.purger_conversations(conversations, jours, maintenant)
-        for chat_id in [k for k, f in derniers_messages.items() if not f or f[-1] < maintenant - 3600]:
-            del derniers_messages[chat_id]  # compteurs anti-abus : inutiles au-delà d'une heure
+        for compteur in (derniers_messages, codes_faux):    # anti-abus : inutiles au-delà d'une heure
+            for chat_id in [k for k, f in compteur.items() if not f or f[-1] < maintenant - 3600]:
+                del compteur[chat_id]
         # en dernier : un fichier bloqué lève une erreur, le reste est alors déjà purgé
         fichiers = purge.purger_dossier(DONNEES, jours, garder={JOURNAL.name, FICHIER_ARTISAN.name},
                                         maintenant=datetime.datetime.fromtimestamp(maintenant))
@@ -313,13 +316,20 @@ def traiter(message):
     chat_id = message["chat"]["id"]
     texte = message.get("text", "")
     if texte.startswith("/artisan"):
+        essais, maintenant = codes_faux[chat_id], message.get("date") or time.time()
+        while essais and essais[0] < maintenant - 3600:
+            essais.popleft()
+        if len(essais) >= MAX_CODES_FAUX:
+            return  # déjà prévenu ; rien n'est écrit, pour ne pas remplir le journal
         if not CODE_ARTISAN:
             envoyer(chat_id, "Commande désactivée : la variable ARTISAN_CODE n'est pas définie sur le serveur.")
             journal(f"[{chat_id}] /artisan refusé (ARTISAN_CODE absent)")
             return
         if not code_artisan_valide(texte):
-            envoyer(chat_id, "Code incorrect.")
-            journal(f"[{chat_id}] /artisan refusé (code incorrect)")
+            essais.append(maintenant)
+            fin = len(essais) >= MAX_CODES_FAUX
+            envoyer(chat_id, "Code incorrect." + (" Trop d'essais : réessayez dans une heure." if fin else ""))
+            journal(f"[{chat_id}] /artisan refusé (code incorrect)" + (" : bloqué une heure" if fin else ""))
             return
         FICHIER_ARTISAN.write_text(json.dumps({"chat_id": chat_id}), encoding="utf-8")
         envoyer(chat_id, "Ce compte recevra désormais les résumés des demandes.")
@@ -367,6 +377,8 @@ def traiter(message):
 
 def boucle():
     journal("Bot démarré")
+    if CODE_ARTISAN and len(CODE_ARTISAN) < 10:
+        journal("ATTENTION : ARTISAN_CODE est court, donc facile à deviner. Prenez au moins 10 caractères.")
     purge_si_besoin()
     decalage = 0
     while True:
