@@ -91,3 +91,17 @@ def test_album_de_photos_jamais_perdu(charger_bot):
     for i in range(10):                                     # un album Telegram = un message par photo, au même instant
         bot.traiter(msg(42, date=1_800_000_001, photo=[{"file_id": f"photo{i}"}]))
     assert bot.conversations[42]["photos"] == [f"photo{i}" for i in range(10)]
+
+
+def test_limite_de_conversation_l_artisan_est_prevenu(charger_bot):
+    """À la limite, le client lit « Paul vous rappellera » : l'artisan doit donc recevoir ses messages."""
+    bot, gemini, telegram = charger_bot({**CONFIG, "max_messages_par_conversation": 3})
+    bot.FICHIER_ARTISAN.write_text('{"chat_id": 5}', encoding="utf-8")
+    t = 1_800_000_000
+    for i, texte in enumerate(["Mme Durand", "fuite sous évier", "12 rue des Lilas à Troyes", "vous êtes là ?", "demain matin"]):
+        bot.traiter(msg(42, texte, date=t + 60 * i))
+    assert len(gemini.appels) == 3                          # pas d'appel à l'IA au-delà de la limite
+    recu = "\n".join(textes(telegram, 5))
+    for morceau in ("Mme Durand", "fuite sous évier", "12 rue des Lilas à Troyes", "vous êtes là ?", "demain matin"):
+        assert morceau in recu, f"l'artisan n'a pas reçu : {morceau}"
+    assert "Paul vous rappellera" in "\n".join(textes(telegram, 42))

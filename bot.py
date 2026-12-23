@@ -250,8 +250,8 @@ def traiter_texte(chat_id, texte):
     conv["maj"] = time.time()
     nb_client = sum(1 for m in conv["historique"] if m["role"] == "user")
     if nb_client >= MAX_MESSAGES_PAR_CONVERSATION:
-        envoyer(chat_id, f"Merci, j'ai bien noté vos messages. {CONFIG['prenom_artisan']} vous rappellera directement.")
-        journal(f"[{chat_id}] limite de {MAX_MESSAGES_PAR_CONVERSATION} messages atteinte, IA non appelée")
+        conv["historique"].append({"role": "user", "parts": [{"text": texte}]})
+        clore_sans_resume(chat_id, conv)
         return
     conv["historique"].append({"role": "user", "parts": [{"text": texte}]})
     try:
@@ -269,6 +269,23 @@ def traiter_texte(chat_id, texte):
         conv["termine"] = True
         conv["nom"] = reponse["resume"].get("nom")
         envoyer_resume(chat_id, reponse["resume"], conv["photos"])
+
+
+def clore_sans_resume(chat_id, conv):
+    """Conversation trop longue : plus d'appel à l'IA, mais l'artisan reçoit les messages du client tels quels
+    (on promet au client d'être rappelé). La suite éventuelle part en « complément », sans IA."""
+    conv["termine"] = True
+    messages = [m["parts"][0]["text"][:300] for m in conv["historique"] if m["role"] == "user"]
+    texte = ("NOUVELLE DEMANDE (appel manqué)\nConversation trop longue pour être résumée. Messages du client :\n"
+             + "\n".join(f"- {m}" for m in messages))[:12000]
+    dest = artisan()
+    if dest:
+        for i in range(0, len(texte), 4000):  # Telegram : 4096 caractères par message au maximum
+            envoyer(dest, texte[i:i + 4000])
+        for photo in conv["photos"]:
+            telegram("sendPhoto", chat_id=dest, photo=photo)
+    envoyer(chat_id, f"Merci, j'ai bien noté vos messages. {CONFIG['prenom_artisan']} vous rappellera directement.")
+    journal(f"[{chat_id}] limite de {MAX_MESSAGES_PAR_CONVERSATION} messages atteinte : messages transmis sans résumé, IA arrêtée")
 
 
 def texte_resume(r, nb_photos):
