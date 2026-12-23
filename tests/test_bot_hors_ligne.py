@@ -85,6 +85,19 @@ def test_erreur_de_purge_ne_tue_pas_le_bot(charger_bot, monkeypatch):
     assert bot.purge_si_besoin(t + 1800) is False          # pas de nouvel essai avant une heure
 
 
+def test_fichier_bloque_n_empeche_pas_d_oublier_les_conversations(charger_bot, monkeypatch):
+    bot, _, _ = charger_bot()
+    bot.DONNEES.mkdir(exist_ok=True)
+
+    def panne(*a, **k):
+        raise PermissionError("fichier ouvert dans un autre programme")
+    monkeypatch.setattr(bot.purge, "purger_dossier", panne)
+    t = time.time()
+    bot.conversations[1] = {"historique": [], "photos": [], "termine": True, "maj": t - 31 * 86400}
+    assert bot.purge_si_besoin(t) is False                 # l'échec est signalé et réessayé une heure plus tard
+    assert bot.conversations == {}
+
+
 def test_reseau_vraiment_bloque():
     import requests
     with pytest.raises(Exception):

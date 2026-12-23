@@ -127,6 +127,28 @@ def test_ne_sort_jamais_du_dossier_par_un_raccourci(tmp_path):
     assert important.exists() and not ancien.exists()
 
 
+def test_lecture_seule_efface_quand_meme(tmp_path):
+    fichier = vieux_fichier(tmp_path / "a.txt")
+    os.chmod(fichier, 0o444)
+    assert purge.purger_dossier(tmp_path, 30, maintenant=MAINTENANT) == ["a.txt"]
+
+
+def test_un_fichier_bloque_n_empeche_pas_les_autres(tmp_path, monkeypatch):
+    """Un fichier ouvert ailleurs est signalé, mais les données suivantes partent quand même."""
+    for nom in ("a-bloque.txt", "b.txt", "c.txt"):
+        vieux_fichier(tmp_path / nom)
+    vrai_unlink = purge.pathlib.Path.unlink
+
+    def unlink(self, *a, **k):
+        if self.name == "a-bloque.txt":
+            raise PermissionError("fichier ouvert dans un autre programme")
+        return vrai_unlink(self, *a, **k)
+    monkeypatch.setattr(purge.pathlib.Path, "unlink", unlink)
+    with pytest.raises(OSError, match="a-bloque.txt"):
+        purge.purger_dossier(tmp_path, 30, maintenant=MAINTENANT)
+    assert sorted(f.name for f in tmp_path.iterdir()) == ["a-bloque.txt"]
+
+
 def test_dossier_absent(tmp_path):
     assert purge.purger_dossier(tmp_path / "absent", 30) == []
 

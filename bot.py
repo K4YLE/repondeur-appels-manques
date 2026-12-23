@@ -80,11 +80,12 @@ def purge_si_besoin(maintenant=None):
     jours = purge.duree_conservation(CONFIG, journal)
     try:
         entrees = purge.purger_journal(JOURNAL, jours, datetime.datetime.fromtimestamp(maintenant))
-        fichiers = purge.purger_dossier(DONNEES, jours, garder={JOURNAL.name, FICHIER_ARTISAN.name},
-                                        maintenant=datetime.datetime.fromtimestamp(maintenant))
         oubliees = purge.purger_conversations(conversations, jours, maintenant)
         for chat_id in [k for k, f in derniers_messages.items() if not f or f[-1] < maintenant - 3600]:
             del derniers_messages[chat_id]  # compteurs anti-abus : inutiles au-delà d'une heure
+        # en dernier : un fichier bloqué lève une erreur, le reste est alors déjà purgé
+        fichiers = purge.purger_dossier(DONNEES, jours, garder={JOURNAL.name, FICHIER_ARTISAN.name},
+                                        maintenant=datetime.datetime.fromtimestamp(maintenant))
     except Exception as e:
         prochaine_purge = maintenant + 3600
         journal(f"ERREUR purge des données : {e} (nouvel essai dans 1 heure)")

@@ -118,17 +118,30 @@ def _fichiers(dossier):
 def purger_dossier(dossier, jours, garder=(), maintenant=None):
     """Supprime les fichiers du dossier (et de ses sous-dossiers) non modifiés depuis plus de
     `jours` jours, sauf ceux dont le nom est dans `garder`. Ne suit jamais un raccourci de dossier :
-    rien n'est effacé ailleurs. Renvoie la liste des fichiers supprimés."""
+    rien n'est effacé ailleurs. Un fichier bloqué n'empêche pas d'effacer les autres : il est signalé
+    à la fin par une erreur. Renvoie la liste des fichiers supprimés."""
     dossier = pathlib.Path(dossier)
     if not dossier.is_dir():
         return []
     maintenant = maintenant or datetime.datetime.now()
     limite = maintenant.timestamp() - jours * UN_JOUR
-    supprimes = []
+    supprimes, bloques = [], []
     for f in _fichiers(dossier):
-        if f.name not in garder and f.lstat().st_mtime < limite:
-            f.unlink()
+        try:
+            if f.name in garder or f.lstat().st_mtime >= limite:
+                continue
+            try:
+                f.unlink()
+            except PermissionError:                # fichier en lecture seule : on lève l'attribut et on réessaie
+                if _est_raccourci(f):
+                    raise                          # chmod toucherait le fichier visé, ailleurs
+                os.chmod(f, stat.S_IWRITE)
+                f.unlink()
             supprimes.append(str(f.relative_to(dossier)))
+        except OSError as e:
+            bloques.append(f"{f.relative_to(dossier)} ({e.strerror or e})")
+    if bloques:
+        raise OSError(f"{len(supprimes)} fichier(s) effacé(s), {len(bloques)} impossible(s) à effacer : {', '.join(bloques)}")
     return supprimes
 
 
