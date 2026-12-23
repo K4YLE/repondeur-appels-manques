@@ -12,6 +12,7 @@ import datetime
 import os
 import pathlib
 import re
+import stat
 import tempfile
 import time
 
@@ -99,17 +100,33 @@ def purger_journal(chemin, jours, maintenant=None):
     return retirees
 
 
+def _est_raccourci(chemin):
+    """Vrai pour un lien symbolique ou une jonction Windows : son contenu est ailleurs sur le disque."""
+    infos = os.lstat(chemin)
+    return stat.S_ISLNK(infos.st_mode) or getattr(infos, "st_reparse_tag", 0) == 0xA0000003   # jonction
+
+
+def _fichiers(dossier):
+    """Fichiers du dossier et de ses vrais sous-dossiers, sans jamais entrer dans un raccourci."""
+    trouves = []
+    for racine, sous_dossiers, noms in os.walk(dossier):
+        sous_dossiers[:] = [n for n in sous_dossiers if not _est_raccourci(os.path.join(racine, n))]
+        trouves += [pathlib.Path(racine) / n for n in noms]
+    return sorted(trouves)
+
+
 def purger_dossier(dossier, jours, garder=(), maintenant=None):
     """Supprime les fichiers du dossier (et de ses sous-dossiers) non modifiés depuis plus de
-    `jours` jours, sauf ceux dont le nom est dans `garder`. Renvoie la liste des fichiers supprimés."""
+    `jours` jours, sauf ceux dont le nom est dans `garder`. Ne suit jamais un raccourci de dossier :
+    rien n'est effacé ailleurs. Renvoie la liste des fichiers supprimés."""
     dossier = pathlib.Path(dossier)
     if not dossier.is_dir():
         return []
     maintenant = maintenant or datetime.datetime.now()
     limite = maintenant.timestamp() - jours * UN_JOUR
     supprimes = []
-    for f in sorted(dossier.rglob("*")):
-        if f.is_file() and f.name not in garder and f.stat().st_mtime < limite:
+    for f in _fichiers(dossier):
+        if f.name not in garder and f.lstat().st_mtime < limite:
             f.unlink()
             supprimes.append(str(f.relative_to(dossier)))
     return supprimes

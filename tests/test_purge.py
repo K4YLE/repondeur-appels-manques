@@ -2,6 +2,10 @@
 
 import datetime
 import os
+import subprocess
+import sys
+
+import pytest
 
 import purge
 
@@ -97,6 +101,30 @@ def test_dossier_fichiers_anciens_supprimes_sauf_proteges(tmp_path):
     assert sorted(s.replace("\\", "/") for s in supprimes) == ["export-ancien.csv", "sous/photo.jpg"]
     assert (tmp_path / "artisan.json").exists() and (tmp_path / "bot-journal.txt").exists()
     assert (tmp_path / "recent.txt").exists()
+
+
+def vieux_fichier(chemin):
+    chemin.write_text("x", encoding="utf-8")
+    vieux = (MAINTENANT - datetime.timedelta(days=400)).timestamp()
+    os.utime(chemin, (vieux, vieux))
+    return chemin
+
+
+def test_ne_sort_jamais_du_dossier_par_un_raccourci(tmp_path):
+    """Un raccourci de dossier (jonction Windows ou lien symbolique) posé dans donnees/ ne doit pas
+    faire effacer les fichiers de l'autre dossier."""
+    donnees, ailleurs = tmp_path / "donnees", tmp_path / "ailleurs"
+    donnees.mkdir()
+    ailleurs.mkdir()
+    important = vieux_fichier(ailleurs / "important.txt")
+    ancien = vieux_fichier(donnees / "ancien.txt")
+    if sys.platform == "win32":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(donnees / "raccourci"), str(ailleurs)], check=True, capture_output=True)
+    else:
+        (donnees / "raccourci").symlink_to(ailleurs, target_is_directory=True)
+    assert (donnees / "raccourci" / "important.txt").exists()
+    assert purge.purger_dossier(donnees, 30, maintenant=MAINTENANT) == ["ancien.txt"]
+    assert important.exists() and not ancien.exists()
 
 
 def test_dossier_absent(tmp_path):
